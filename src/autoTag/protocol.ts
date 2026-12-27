@@ -34,6 +34,8 @@ export interface ImageInsertion {
   characters: ImageCharacterPrompt[];
   /** 画幅方向:模型只判横/竖,具体像素由用户在后端面板配置。漏给/乱给一律降级竖屏。 */
   size: Orientation;
+  /** 漫画模式的整页中文分镜正文(保留排版换行);普通插画无此字段。 */
+  comic?: string;
 }
 
 export interface ImagePlan {

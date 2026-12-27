@@ -308,6 +308,8 @@ export interface WorldbookChainBuildOptions {
   contextMessages: number;
   enforceTagLimit: boolean;
   tagLimitChars: number;
+  /** 可选：替代默认「世界书链适配说明」的 system 开头（Mosslayout 等复用同一套条目处理时用）。 */
+  adapter?: string;
 }
 
 /** 携带的上下文:每楼带角色头,口径与旧链一致(recentFloors + cleanHistoryText)。 */
@@ -356,9 +358,11 @@ export function buildWorldbookChainMessages(
     '{{通用服装启用列表}}': '',
   };
   const variables = new Map<string, string>();
-  const adapter = options.enforceTagLimit
-    ? `${CHAIN_ADAPTER}\n\n${tagLimitInstruction(options.tagLimitChars)}`
-    : CHAIN_ADAPTER;
+  const adapter = options.adapter?.trim()
+    ? options.adapter.trim()
+    : options.enforceTagLimit
+      ? `${CHAIN_ADAPTER}\n\n${tagLimitInstruction(options.tagLimitChars)}`
+      : CHAIN_ADAPTER;
   const messages: ChatMsg[] = [{ role: 'system', content: adapter }];
   const charCard = fetchCharCard(context);
   if (charCard) messages.push({ role: 'system', content: buildCharCardSystem(charCard) });

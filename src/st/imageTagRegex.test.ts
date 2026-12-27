@@ -469,3 +469,45 @@ describe('managed bbi image-tag regex registration', () => {  it('registers both
     expect(saveSettingsDebounced).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('漫画页 tag', () => {
+  const comic = '（第一页·雨夜站台）。\n右上格；她回头望向来路。\n\n下方大格；他伸出手。';
+
+  it('序列化后保留整页分镜与换行，普通字段为空', () => {
+    const raw = serializeImageTag({
+      tag: '',
+      nl: '',
+      negative: '',
+      characters: [],
+      size: 'portrait',
+      comic,
+    });
+    expect(raw).toBe(`<bbi_image><comic>${comic}</comic><size>portrait</size></bbi_image>`);
+
+    const parsed = parseImageTagContent(raw);
+    expect(parsed.comic).toBe(comic);
+    expect(parsed.tag).toBe('');
+    expect(parsed.nl).toBe('');
+    expect(parsed.negative).toBe('');
+    expect(parsed.characters).toEqual([]);
+    expect(parsed.size).toBe('portrait');
+    expect(parsed).not.toHaveProperty('comic', undefined);
+  });
+
+  it('多页漫画可同时解析，卡片展示文本就是整页正文', () => {
+    const first = serializeImageTag({ tag: '', nl: '', negative: '', characters: [], size: 'portrait', comic });
+    const second = serializeImageTag({ tag: '', nl: '', negative: '', characters: [], size: 'portrait', comic: '第二页。\n最后一格。' });
+    const mes = `故事正文\n${first}\n${second}`;
+    const tags = parseImageTags(mes);
+    expect(tags).toEqual([first, second]);
+    expect(formatPromptText(parseImageTagContent(tags[0]))).toBe(comic);
+    expect(stripImageTags(mes)).toBe('故事正文');
+  });
+
+  it('普通图片格式保持不变且不接受漫画保留标签', () => {
+    const raw = serializeImageTag({ tag: '1girl', nl: '女孩。', negative: '', characters: [], size: 'landscape' });
+    expect(raw).toBe('<bbi_image>1girl<nl>女孩。</nl><size>landscape</size></bbi_image>');
+    expect(parseImageTagContent(raw)).not.toHaveProperty('comic');
+    expect(containsTagMarkup('<comic>漫画</comic>')).toBe(true);
+  });
+});

@@ -1,3 +1,8 @@
+import { parseComicPlan } from '@/comic/comicPlan';
+import { buildComicMessages } from '@/comic/prompt';
+import { LATENT_API_PROMPT_LIMIT, latentComicPrompt } from '@/backends/latentApi';
+import { MOSS_LAYOUT_MAX_IMAGES, parseMossLayoutPlan } from '@/mossLayout/plan';
+import { buildMossLayoutMessages } from '@/mossLayout/prompt';
 import { requestCompletion, requestViaMainApi, type ChatMsg } from '@/api/client';
 import { requestViaPreset } from '@/api/presetClient';
 import { readBookMemory } from '@/autoTag/bookMemory';
@@ -69,6 +74,7 @@ import {
   stripImageTags,
 } from '@/st/imageTagRegex';
 import {
+  activeLatentApiProfile,
   getTagGenChain,
   isCurrentChatExcluded,
   settings,
@@ -261,7 +267,7 @@ interface PlanScope {
   /** 单槽重写的槽位(0-based);整楼为 null。 */
   slotSeq: number | null;
   /** 请求历史页的用途标签;缺省 = 自动 tag(存量行为)。 */
-  chain?: 'worldbook';
+  chain?: 'worldbook' | 'comic' | 'mosslayout';
 }
 
 /**
@@ -274,7 +280,15 @@ function describeSource(scope: PlanScope, attempt: PlanAttempt): string {
   if (attempt.index > 0) parts.push(`备用「${attempt.target.label}」`);
   if (attempt.rounds > 1) parts.push(`第 ${attempt.round} 次`);
   const head =
-    scope.slotSeq !== null ? '重写提示词' : scope.chain === 'worldbook' ? '世界书链' : '自动 tag';
+    scope.slotSeq !== null
+      ? '重写提示词'
+      : scope.chain === 'worldbook'
+        ? '世界书链'
+        : scope.chain === 'comic'
+          ? '漫画模式'
+          : scope.chain === 'mosslayout'
+            ? 'Mosslayout'
+            : '自动 tag';
   return parts.length ? `${head}(第 ${scope.floor} 楼 · ${parts.join(' ')})` : `${head}(第 ${scope.floor} 楼)`;
 }
 
@@ -374,9 +388,9 @@ function describeExhausted(result: PlanRequestResult): string {
  * 按开跑时的协议形态收尾:协议没要 nl 时丢掉模型照写的 nl(留着就会照常发送,开关等于没关);
  * 渠道锁了方向则统一改记锁定值——出图本就按锁走,这里只是让 tag 里记的方向与实际画幅一致。
  */
-function trimToProfile(plan: ImagePlan, profile: AutoTagProfile): void {
+function trimToProfile(plan: ImagePlan, profile: AutoTagProfile, keepNl = false): void {
   for (const image of plan.images) {
-    if (!profile.nl) image.nl = '';
+    if (!profile.nl && !keepNl) image.nl = '';
     if (!profile.characterNl) for (const character of image.characters) character.nl = '';
     // square 只有允许方形的渠道才保留;其它渠道模型照写了也改回竖屏(出图端本就按竖屏出)
     if (image.size === 'square' && !profile.squareSize) image.size = 'portrait';
@@ -515,11 +529,20 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     abort(floor, 'extension-disabled', opts.manual, '柏宝绘已停用，请先在插件设置里开启');
     return;
   }
-  // 世界书生图/世界书链开着时,自动路径由对应分支接管(与「自动生成 tag」开关无关),这里先放行
-  const worldbookOn = settings.autoTag.worldbookImages;
-  const chainBook = activeWorldbook(settings.worldbookChain);
+  // 漫画模式开启时由漫画分支接管自动路径(与「自动生成 tag」开关无关);单槽重写仍走旧链。
+  const comicOn = settings.comicMode.enabled && !opts.slot;
+  const worldbookOn = !comicOn && settings.autoTag.worldbookImages;
+  const chainBook = comicOn ? null : activeWorldbook(settings.worldbookChain);
   const chainOn = chainBook !== null;
-  if (!opts.manual && !settings.autoTag.enabled && !worldbookOn && !chainOn) {
+  // Mosslayout 只接管 Latent 原生 API 的普通生图：默认后端为 Latent、配置选了净版预设、
+  // 非漫画、非单槽重写，且没有启用世界书链（世界书链优先，避免两套规则同时生效）。
+  const mossLayoutOn =
+    !comicOn &&
+    !opts.slot &&
+    !chainOn &&
+    settings.defaultBackend === 'latentapi' &&
+    activeLatentApiProfile().promptScheme === 'mosslayout';
+  if (!opts.manual && !settings.autoTag.enabled && !worldbookOn && !chainOn && !comicOn) {
     diagnostic('runForFloor:skip', { floor, reason: 'auto-tag-disabled' });
     return;
   }
@@ -543,6 +566,19 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     abort(floor, 'not-ai-story-message', opts.manual, '这一楼不是可插图的剧情楼层（用户楼 / ST 系统楼）', {
       message: messageDiagnostic,
     });
+    return;
+  }
+  if (comicOn && settings.defaultBackend !== 'latentapi') {
+    abort(
+      floor,
+      'comic-requires-latent',
+      opts.manual,
+      '漫画模式配合 Latent 原生 API 渠道出图，请先切换默认后端，或在设置里关闭漫画模式',
+    );
+    return;
+  }
+  if (comicOn && opts.focus) {
+    abort(floor, 'comic-focus-unsupported', true, '漫画模式按整楼生成；需要选段时请先关闭漫画模式');
     return;
   }
   const rawSource = message.mes;
@@ -657,9 +693,13 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
   // 声明在 try 之外,finally 才收得干净(任何路径退出都撤掉这一段)。
   const noticeText = slot
     ? `重写第 ${slot.seq + 1} 张 · 准备提示词…`
-    : chainOn
-      ? '世界书链 · 准备提示词…'
-      : '准备提示词…';
+    : comicOn
+      ? '漫画模式 · 准备提示词…'
+      : mossLayoutOn
+        ? 'Mosslayout · 准备提示词…'
+        : chainOn
+          ? '世界书链 · 准备提示词…'
+          : '准备提示词…';
   const notice = beginTagNotice(floor, noticeText);
   const markSwipeId = message.swipe_id ?? 0;
   // 选段写回的注入结果(新槽位 seq + 旧槽位平移表)与放弃原因;在 try 外声明,写回后还要用
@@ -687,18 +727,36 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const profile = autoTagProfile();
     // 开跑时快照生成方式与指定预设;总开关关着时 resolveTagGenSelection 恒返回 independent,
     // 现有副渠道/主 API 链路一字不改。已删除的指定预设自动回退独立模式,不让生成卡死。
-    const selection = resolveTagGenSelection();
+    const selection = comicOn || mossLayoutOn
+      ? { mode: 'independent' as const, removedPreset: '' }
+      : resolveTagGenSelection();
     if (selection.removedPreset) {
       toastr.warning(`指定预设「${selection.removedPreset}」已不存在，已切换为独立组装模式`, '柏宝绘');
     }
     const tagGenMode = selection.mode;
-    const usePreset = tagGenMode !== 'independent';
+    const usePreset = !comicOn && !mossLayoutOn && tagGenMode !== 'independent';
     const presetName = selection.presetName;
     const wiScanPrompts = usePreset
       ? buildPresetWorldInfoScanPrompts(context, floor, promptOptions.contextMessages)
       : [];
-    const messages: ChatMsg[] =
-      chainBook && !slot && !focusGroups
+    const messages: ChatMsg[] = comicOn
+      ? buildComicMessages(
+          context,
+          floor,
+          preparedTarget,
+          anchors.text,
+          latentComicPrompt(settings.latentApi, '').length,
+          LATENT_API_PROMPT_LIMIT,
+        )
+      : mossLayoutOn
+        ? buildMossLayoutMessages(
+            context,
+            floor,
+            preparedTarget,
+            anchors.text,
+            charTagsBeforeFloor(floor),
+          )
+      : chainBook && !slot && !focusGroups
         ? buildWorldbookChainMessages(
             context,
             floor,
@@ -733,6 +791,12 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     // 绿色成功),错误原样抛回 requestImagePlan 走下一轮——显示与行为同口径。
     // parseImagePlan 对坏输出抛错,「无画面」则是正常返回空数组。
     const parse = (raw: string): ImagePlan => {
+      if (comicOn) return parseComicPlan(raw, preparedTarget.segments);
+      if (mossLayoutOn) {
+        return parseMossLayoutPlan(raw, preparedTarget.segments, {
+          maxImages: MOSS_LAYOUT_MAX_IMAGES,
+        });
+      }
       if (chainBook && !slot) {
         return parseWorldbookChainPlan(raw, preparedTarget.segments, {
           maxImages: settings.worldbookChain.maxImages,
@@ -761,7 +825,13 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const scope: PlanScope = {
       floor,
       slotSeq: slot ? slot.seq : null,
-      chain: chainBook && !slot ? 'worldbook' : undefined,
+      chain: comicOn
+        ? 'comic'
+        : mossLayoutOn
+          ? 'mosslayout'
+          : chainBook && !slot
+            ? 'worldbook'
+            : undefined,
     };
     const attempted = await requestImagePlan(
       scope,
@@ -781,6 +851,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       // 兜底:tag 生成失败时,若本楼正文里已有世界书生图词,直接按它转卡片出图。
       // 只兜「生成失败」,不兜「用户要求重写」——replace 是显式要新 tag,拿旧生图词顶上等于骗人。
       if (
+        !comicOn &&
         settings.autoTag.fallbackWorldbookImages &&
         !opts.replace &&
         !slot &&
@@ -796,11 +867,11 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       return;
     }
     const plan = attempted.plan;
-    trimToProfile(plan, profile);
+    if (!comicOn) trimToProfile(plan, profile, mossLayoutOn);
 
     // 单槽重写不落 changes:首次全量分析已为整楼建过档,这里再应用一次只会产生
     // 重复的建档/变更记录;库文本已含本楼增量(见上面 entriesBefore),AI 照抄即可。
-    const planOps = slot ? [] : planChangeOps(plan);
+    const planOps = slot || comicOn || mossLayoutOn ? [] : planChangeOps(plan);
     // 锁定角色(全局库)不接受 AI changes:丢弃,不写入楼层、不参与 @替换。
     // 重放侧 applyCharTagOps 也会按锁定名再拦一次(旧消息里可能已存这类 ops)。
     const effectiveOps = lockedNames.size
@@ -810,54 +881,57 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const previousDelta = readCharTagFloorDelta(message);
 
     // @占位符按正文位置替换：变化前图片用旧档，变化位置及之后用新档。
+    // 漫画页是整页中文分镜,角色列表已在提示词里替换完毕;不套普通插画的 @ 占位符替换。
     const unknownNames = new Set<string>();
-    for (const image of plan.images) {
-      const tagRes = applyPositionedCharRefs(
-        image.tag,
-        anchors.entries,
-        effectiveOps,
-        image.sourceLine,
-        'tag',
-        lockedNames,
-      );
-      if (tagRes.text) image.tag = tagRes.text;
-      if (image.nl) {
-        const nlRes = applyPositionedCharRefs(
-          image.nl,
-          anchors.entries,
-          effectiveOps,
-          image.sourceLine,
-          'nl',
-          lockedNames,
-        );
-        image.nl = nlRes.text;
-        for (const n of nlRes.unknown) unknownNames.add(n);
-      }
-      for (const character of image.characters) {
-        const charTag = applyPositionedCharRefs(
-          character.tag,
+    if (!comicOn && !mossLayoutOn) {
+      for (const image of plan.images) {
+        const tagRes = applyPositionedCharRefs(
+          image.tag,
           anchors.entries,
           effectiveOps,
           image.sourceLine,
           'tag',
           lockedNames,
         );
-        character.tag = charTag.text;
-        for (const n of charTag.unknown) unknownNames.add(n);
-        if (character.nl) {
-          const charNl = applyPositionedCharRefs(
-            character.nl,
+        if (tagRes.text) image.tag = tagRes.text;
+        if (image.nl) {
+          const nlRes = applyPositionedCharRefs(
+            image.nl,
             anchors.entries,
             effectiveOps,
             image.sourceLine,
             'nl',
             lockedNames,
           );
-          character.nl = charNl.text;
-          for (const n of charNl.unknown) unknownNames.add(n);
+          if (nlRes.text) image.nl = nlRes.text;
+          for (const n of nlRes.unknown) unknownNames.add(n);
         }
+        for (const character of image.characters) {
+          const charTag = applyPositionedCharRefs(
+            character.tag,
+            anchors.entries,
+            effectiveOps,
+            image.sourceLine,
+            'tag',
+            lockedNames,
+          );
+          character.tag = charTag.text;
+          for (const n of charTag.unknown) unknownNames.add(n);
+          if (character.nl) {
+            const charNl = applyPositionedCharRefs(
+              character.nl,
+              anchors.entries,
+              effectiveOps,
+              image.sourceLine,
+              'nl',
+              lockedNames,
+            );
+            character.nl = charNl.text;
+            for (const n of charNl.unknown) unknownNames.add(n);
+          }
+        }
+        for (const n of tagRes.unknown) unknownNames.add(n);
       }
-      for (const n of tagRes.unknown) unknownNames.add(n);
     }
     if (unknownNames.size) {
       // 模型认为这是角色、却没给它建档 —— 该角色在图里将完全没有外貌。
@@ -976,7 +1050,14 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       recomputeCharTags();
       if (rebaseNote) console.info(`[柏宝绘] 第 ${floor} 楼 tag 位置重定位:${rebaseNote}`);
       if (plan.images.length) {
-        toastr.success(`已在第 ${floor} 楼插入 ${plan.images.length} 个生图 tag`, '柏宝绘');
+        toastr.success(
+          comicOn
+            ? `已生成 ${plan.images.length} 页漫画提示词，正在逐页出图`
+            : mossLayoutOn
+              ? `已生成 ${plan.images.length} 个 Mosslayout 生图提示词，正在出图`
+              : `已在第 ${floor} 楼插入 ${plan.images.length} 个生图 tag`,
+          '柏宝绘',
+        );
       } else if (opts.manual) {
         toastr.info('模型认为本楼没有值得插图的画面', '柏宝绘');
       } else {

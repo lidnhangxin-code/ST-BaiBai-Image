@@ -7,3 +7,8 @@ declare module '*.css?raw' {
   const css: string;
   export default css;
 }
+
+declare module '*.json?raw' {
+  const json: string;
+  export default json;
+}

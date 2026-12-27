@@ -93,6 +93,8 @@ export interface LatentApiGenerateValues {
   characters: ImageCharacterPrompt[];
   seed: number;
   size: Orientation;
+  /** 漫画模式整页中文分镜正文；有值时按原排版拼装，跳过普通标签拆组。 */
+  comic?: string;
 }
 
 export interface LatentApiImageOutput {
@@ -206,6 +208,20 @@ export function latentApiPrompt(
   return `${withSentenceEnd(style)}${tagText ? ` ${tagText}` : ''}`.trim();
 }
 
+/**
+ * 漫画页提示词：当前画风前缀 + 整页中文分镜正文。
+ * 与普通插画共用同一份渠道配置，但保留页内换行与全部文字，不按逗号拆分、去重或筛选标签。
+ */
+export function latentComicPrompt(
+  conn: Pick<LatentApiSettings, 'positivePrefix'>,
+  comic: string,
+): string {
+  const style = conn.positivePrefix.trim();
+  const page = comic.trim();
+  if (!style) return page;
+  return `${withSentenceEnd(style)}${page}`;
+}
+
 /** 发请求;网络层失败(酒馆没起、转发没开导致连接被拒)给人话。 */
 async function send(url: string, init: RequestInit, label: string): Promise<Response> {
   try {
@@ -308,10 +324,13 @@ export async function generateLatentApiImage(
   signal?: AbortSignal,
 ): Promise<LatentApiImageOutput> {
   if (!conn.key.trim()) throw new LatentApiError('请先填写 Latent API Key');
-  if (!values.prompt.trim()) throw new LatentApiError('正向提示词不能为空');
-  const prompt = latentApiPrompt(conn, values);
+  const comic = values.comic?.trim() ?? '';
+  if (!comic && !values.prompt.trim()) throw new LatentApiError('正向提示词不能为空');
+  const prompt = comic ? latentComicPrompt(conn, comic) : latentApiPrompt(conn, values);
   let finalPrompt = prompt;
   if (prompt.length > LATENT_API_PROMPT_LIMIT) {
+    // 漫画页是一整张多格版式，截尾会直接丢掉下方分镜；超限时整页报出来，原样保留待处理。
+    if (comic) throw new LatentPromptTooLongError(prompt.length, LATENT_API_PROMPT_LIMIT);
     const slack = Math.floor(LATENT_API_PROMPT_LIMIT * LATENT_API_PROMPT_TRUNCATE_SLACK_RATIO);
     if (prompt.length <= LATENT_API_PROMPT_LIMIT + slack) {
       finalPrompt = truncateLatentPrompt(prompt, LATENT_API_PROMPT_LIMIT);

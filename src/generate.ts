@@ -71,6 +71,8 @@ export interface GenerateInput {
   size?: Orientation;
   /** 本次种子。由调用方经 decideSeed() 先行确定(埋点要在发请求前拿到它)。 */
   seed: number;
+  /** 漫画模式整页中文分镜正文；保留换行，使用 Latent 原生 API 的漫画提示词拼装。 */
+  comic?: string;
 }
 
 /** 生成过程中的进度上报(卡片用它显示排队位置与退避进度)。 */
@@ -311,7 +313,14 @@ async function runLatentApi(
   const conn = settings.latentApi;
   const output = await generateLatentApiImage(
     conn,
-    { prompt: input.prompt, nl: input.nl ?? '', characters: input.characters ?? [], seed: input.seed, size },
+    {
+      prompt: input.prompt,
+      nl: input.nl ?? '',
+      characters: input.characters ?? [],
+      seed: input.seed,
+      size,
+      ...(input.comic ? { comic: input.comic } : {}),
+    },
     signal,
   );
   const meta: GenerationMeta = {
@@ -392,6 +401,9 @@ export async function generateImage(
   // 兜底:卡片侧已用 configured 拦在按钮上,公开接口侧也会先报 not_configured。
   // 真漏到这里说明上游判据漂了,宁可明说也别发一个注定 401/404 的请求。
   if (!status.configured) throw new Error(status.reason || '出图后端未配置');
+  if (input.comic?.trim() && status.backend !== 'latentapi') {
+    throw new Error('漫画页只配合 Latent 原生 API 渠道；请切回该渠道或关闭漫画模式后重新生成提示词');
+  }
 
   const characters = input.characters ?? [];
   // 支持与否由后端说了算:ComfyUI / ImgRouter 恒不支持;NAI / Latent 看模型是否 4.5/V5

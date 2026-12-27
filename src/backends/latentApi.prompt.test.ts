@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { LATENT_API_MODEL, latentApiPrompt } from '@/backends/latentApi';
+import { LATENT_API_MODEL, latentApiPrompt, latentComicPrompt } from '@/backends/latentApi';
 import { LATENT_API_ART_STYLES } from '@/state/settings';
 
 describe('Latent 原生 API（MOSS-Image）提示词组装', () => {
@@ -81,5 +81,17 @@ describe('Latent 原生 API（MOSS-Image）提示词组装', () => {
       { prompt: 'general, 1girl', nl: '一位女孩站在窗边。', characters: [] },
     );
     expect(withoutPrefix).toBe('一位女孩站在窗边。 general, 1girl');
+  });
+
+  it('漫画页：画风前缀 + 整页分镜原文，保留换行、逗号与重复短句', () => {
+    const page = '（第一页·雨夜站台）。\n右上格；她回头，他伸手。\n\n中间格；她回头，他伸手。';
+    const prompt = latentComicPrompt({ positivePrefix: '日系漫画插画风格' }, page);
+    expect(prompt).toBe(`日系漫画插画风格。${page}`);
+    expect(prompt).toContain('\n\n中间格');
+    expect(prompt.match(/她回头，他伸手。/g)).toHaveLength(2);
+  });
+
+  it('漫画页：空前缀时原样输出正文', () => {
+    expect(latentComicPrompt({ positivePrefix: '   ' }, '  第一页。\n下方大格；收尾。  ')).toBe('第一页。\n下方大格；收尾。');
   });
 });

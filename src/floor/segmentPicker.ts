@@ -47,8 +47,8 @@ export function openSegmentPicker(floor: number): Promise<SegmentPickerChoice | 
   // replace 的判据与 runner 的闸门同源(hasImageTagTrace 认残缺标签),不能用 tagCount:
   // 只剩半截 `</bbi_image>` 的楼 tagCount 为 0,却会被 runner 当「已有 tag」拦下
   const replace = hasImageTagTrace(snapshot);
-  // 漫画方案未移植:选段只出插图。保留常量位,日后接漫画时改这一行即可。
-  const comic = false;
+  // 漫画模式下单位按「页」显示；漫画按整楼生成，选段请求会在 runner 处提示先关闭漫画模式。
+  const comic = settings.comicMode.enabled;
 
   return new Promise(resolve => {
     const container = document.createElement('div');

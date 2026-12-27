@@ -347,7 +347,7 @@ async function onTestConnection(): Promise<void> {
             </div>
             <div class="lap-body">
               <div class="lap-name">{{ p.name || '未命名配置' }}</div>
-              <div class="lap-meta">{{ p.steps }}步 · {{ p.sampler }} · {{ artStyleLabel(p.artStyle) }} · 强制NSFW：{{ p.forcedNsfw ? '开' : '关' }} · {{ lockLabel(p.orientationLock) }}</div>
+              <div class="lap-meta">{{ p.steps }}步 · {{ p.sampler }} · {{ artStyleLabel(p.artStyle) }} · 提示词：{{ p.promptScheme === 'mosslayout' ? 'Mosslayout V11.46' : '原版' }} · 强制NSFW：{{ p.forcedNsfw ? '开' : '关' }} · {{ lockLabel(p.orientationLock) }}</div>
               <div class="lap-ops" @click.stop>
                 <button class="bbi-btn bbi-btn-sm" type="button" @click="openEdit(p)">
                   <Icon name="edit" :size="12" /> 编辑
@@ -480,6 +480,41 @@ async function onTestConnection(): Promise<void> {
           </div>
         </div>
         <p class="bbi-field-hint">步数 {{ LATENT_API_STEPS.min }}–{{ LATENT_API_STEPS.max }};种子 0 = 每张随机。</p>
+
+        <div class="bbi-select-row">
+          <span class="bbi-field-label">普通生图提示词</span>
+          <div class="bbi-segmented" role="radiogroup" aria-label="普通生图提示词方案">
+            <button
+              class="bbi-seg"
+              :class="{ 'is-on': (draft.promptScheme ?? 'builtin') === 'builtin' }"
+              type="button"
+              role="radio"
+              :aria-checked="(draft.promptScheme ?? 'builtin') === 'builtin'"
+              @click="draft.promptScheme = 'builtin'"
+            >
+              原版（内置）
+            </button>
+            <button
+              class="bbi-seg"
+              :class="{ 'is-on': draft.promptScheme === 'mosslayout' }"
+              type="button"
+              role="radio"
+              :aria-checked="draft.promptScheme === 'mosslayout'"
+              @click="draft.promptScheme = 'mosslayout'"
+            >
+              Mosslayout V11.46
+            </button>
+          </div>
+        </div>
+        <p v-if="draft.promptScheme === 'mosslayout'" class="bbi-field-hint">
+          普通插图改用内置的 Mosslayout V11.46 净版（只保留生图规则，已去掉破限、身份扮演与防拦截等非生图内容）。
+          仅默认后端为 Latent 原生 API 且未开漫画模式时生效；漫画模式、世界书链与其他渠道照旧。
+          张数和写法由预设控制（默认 5 张），不使用下面的「强制 NSFW / 生成自然语言 / 书写规范 / 思维链」，这些设置原样保留，切回原版即恢复生效。
+          latent.moe 原生接口只收纯文本：插件会把 layout 里的 caption 按顺序展平成提示词，bbox 不会发给模型；画风前缀照常拼在最前。
+        </p>
+        <p v-else class="bbi-field-hint">
+          原版：沿用现有内置规范、思维链与强制 NSFW 等设置。两套方案互不覆盖，可随时切回对比；需要对比画风参数时也可复制一份配置分别选择。
+        </p>
 
         <label class="bbi-switch-row">
           <span class="bbi-field-label">生成自然语言</span>

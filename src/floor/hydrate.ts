@@ -167,6 +167,7 @@ export function hydrateMessage(messageId: number, ctx: STContext): void {
             vnode: h(Card, {
               prompt: content.tag,
               nl: content.nl,
+              comic: content.comic ?? '',
               negative: content.negative,
               characters: content.characters,
               size: content.size,

@@ -1135,6 +1135,19 @@ async function confirmUpdate() {
         <p class="bbi-field-hint">AI 正文生成后自动判断该楼是否需要插图,需要就写入生图 tag。</p>
 
         <label class="bbi-switch-row">
+          <span class="bbi-field-label">漫画模式</span>
+          <input v-model="settings.comicMode.enabled" type="checkbox" class="bbi-checkbox" />
+        </label>
+        <p class="bbi-field-hint">
+          开启后,同一套自动配图流程改用独立的漫画提示词文件,按剧情逐页输出整页多格漫画并直接用 Latent 原生 API 出图,这一楼不再生成普通插图。
+          每页对应一张普通图片卡片;关闭后沿用原来的插画提示词。切换模式只影响之后生成的楼层,旧图照旧保留,重新生成已有图片的楼层即可换成漫画页。
+          漫画模式开启时优先于世界书生图和世界书链;选段按整楼生成,画风前缀和采样参数沿用当前 Latent 原生 API 配置。
+        </p>
+        <p v-if="settings.comicMode.enabled && settings.defaultBackend !== 'latentapi'" class="bbi-field-hint">
+          当前默认出图后端不是 Latent 原生 API;漫画模式需要先把出图后端切到 Latent 原生 API。
+        </p>
+
+        <label class="bbi-switch-row">
           <span class="bbi-field-label">世界书生图</span>
           <input v-model="settings.autoTag.worldbookImages" type="checkbox" class="bbi-checkbox" />
         </label>

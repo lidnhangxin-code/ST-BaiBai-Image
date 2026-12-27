@@ -38,7 +38,7 @@ const BUTTON_SPECS: Record<ButtonKind, ButtonSpec> = {
   tag: {
     className: 'bbi-tag-action',
     iconClass: 'fa-palette',
-    title: '生成生图 tag（可选段落；不选则整楼由 AI 自选）',
+    title: '生成生图提示词（可选段落；不选则整楼由 AI 自选，漫画模式按整楼生成）',
   },
   retry: {
     className: 'bbi-tag-retry',

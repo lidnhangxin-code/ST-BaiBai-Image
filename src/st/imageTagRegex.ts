@@ -171,7 +171,7 @@ export function stripImageTags(mes: string): string {
  * 内容里混进一个 `</bbi_image>` 就会让 tag 提前截断、后半截漏进 DOM 与提示词，
  * 正好破掉「tag 永不进 DOM、永不进提示词」这条不变式。
  */
-export const FORBIDDEN_SUBTAG = /<\/?(?:bbi_image|tag|nl|negative|characters|size)\b/i;
+export const FORBIDDEN_SUBTAG = /<\/?(?:bbi_image|comic|tag|nl|negative|characters|size)\b/i;
 
 /** 文本里是否含 bbi_image 子标签字面量（手输校验用；口径同 AI 侧）。 */
 export function containsTagMarkup(text: string): boolean {
@@ -188,6 +188,8 @@ export interface ImageTagContent {
   characters: ImageCharacterPrompt[];
   /** 画幅方向：<size> 子标签内容，无/不可识别则竖屏（存量 tag 即走这条，行为与改动前一致）。 */
   size: Orientation;
+  /** 漫画模式的整页中文分镜正文（保留换行）；普通生图 tag 无此字段。 */
+  comic?: string;
 }
 
 /**
@@ -202,6 +204,8 @@ export function parseImageTagContent(raw: string): ImageTagContent {
   // 内容统一折叠成单行:手写 tag 可能跨行,而提示词里换行没有意义
   const oneLine = (text: string) => text.trim().replace(/[\r\n]+/g, ' ');
   const inner = raw.replace(/^<bbi_image[^>]*>/i, '').replace(/<\/bbi_image>$/i, '');
+  const comicMatch = inner.match(/<comic>([\s\S]*?)<\/comic>/i);
+  const comic = comicMatch ? comicMatch[1].replace(/\r\n?/g, '\n').trim() : '';
   const nlMatch = inner.match(/<nl>([\s\S]*?)<\/nl>/i);
   const nl = nlMatch ? oneLine(nlMatch[1]) : '';
   const negativeMatch = inner.match(/<negative>([\s\S]*?)<\/negative>/i);
@@ -233,6 +237,7 @@ export function parseImageTagContent(raw: string): ImageTagContent {
   const sizeMatch = inner.match(/<size>([\s\S]*?)<\/size>/i);
   const size = normalizeOrientation(sizeMatch ? oneLine(sizeMatch[1]) : '');
   const withoutSubTags = inner
+    .replace(/<comic>[\s\S]*?<\/comic>/gi, '')
     .replace(/<nl>[\s\S]*?<\/nl>/gi, '')
     .replace(/<negative>[\s\S]*?<\/negative>/gi, '')
     .replace(/<characters>[\s\S]*?<\/characters>/gi, '')
@@ -242,7 +247,7 @@ export function parseImageTagContent(raw: string): ImageTagContent {
     .filter(Boolean);
   const bare = oneLine(withoutSubTags.replace(/<tag>[\s\S]*?<\/tag>/gi, ''));
   const tag = [...(bare ? [bare] : []), ...explicit].join(', ');
-  return { tag, nl, negative, characters, size };
+  return { tag, nl, negative, characters, size, ...(comic ? { comic } : {}) };
 }
 
 /**
@@ -256,12 +261,13 @@ export function parseImageTagContent(raw: string): ImageTagContent {
  * size **恒写出**：生成是延后的(点卡片才出图)，方向必须随 tag 持久化在正文里。
  */
 export function serializeImageTag(content: ImageTagContent): string {
+  const comic = content.comic?.trim() ? `<comic>${content.comic.replace(/\r\n?/g, '\n').trim()}</comic>` : '';
   const nl = content.nl ? `<nl>${content.nl}</nl>` : '';
   const negative = content.negative ? `<negative>${content.negative}</negative>` : '';
   const characters = content.characters.length
     ? `<characters>${JSON.stringify(content.characters)}</characters>`
     : '';
-  return `<bbi_image>${content.tag}${nl}${negative}${characters}<size>${content.size}</size></bbi_image>`;
+  return `<bbi_image>${content.tag}${comic}${nl}${negative}${characters}<size>${content.size}</size></bbi_image>`;
 }
 
 /**
@@ -274,9 +280,10 @@ export function serializeImageTag(content: ImageTagContent): string {
  * size 刻意不出现:它是画幅方向，不是提示词内容，卡片上也从来不显示。
  */
 export function formatPromptText(
-  content: Pick<ImageTagContent, 'tag' | 'nl' | 'negative' | 'characters'>,
+  content: Pick<ImageTagContent, 'tag' | 'nl' | 'negative' | 'characters' | 'comic'>,
 ): string {
   return [
+    content.comic,
     content.tag,
     content.nl,
     ...content.characters.map(character =>

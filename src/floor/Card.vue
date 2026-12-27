@@ -70,6 +70,8 @@ const props = defineProps<{
   prompt: string;
   /** tag 原文解析出的自然语言部分(无则空串;生成时写入 %nl% 占位符)。 */
   nl: string;
+  /** 漫画模式整页中文分镜正文(保留换行);普通插画为空串。 */
+  comic: string;
   /** tag 原文解析出的动态负面部分(无则空串;生成时写入 %negative_prompt% 占位符)。 */
   negative: string;
   characters: ImageCharacterPrompt[];
@@ -92,6 +94,7 @@ type Phase = 'pending' | 'queued' | 'generating' | 'ready' | 'stale' | 'error';
 
 const key = computed(() => slotKey(props.chatId, props.messageId, props.swipeId, props.seq));
 const hash = computed(() => promptHash(props.tag));
+const isComic = computed(() => Boolean(props.comic?.trim()));
 
 /**
  * 文件仍在的那部分历史。**卡片一律用它,不用 props.history**。
@@ -274,6 +277,7 @@ const promptText = computed(() =>
   formatPromptText({
     tag: props.prompt,
     nl: props.nl,
+    comic: props.comic,
     negative: props.negative,
     characters: props.characters,
   }),
@@ -340,7 +344,7 @@ const barText = computed(() => {
   if (planning.value) return 'AI 重写提示词…';
   if (busy.value) return statusLabel.value;
   if (phase.value === 'error') return error.value || '生成失败';
-  if (shownEntry.value) return props.prompt || props.nl || '图片';
+  if (shownEntry.value) return props.prompt || props.nl || props.comic || '图片';
   if (filesGone.value) return '图片文件已删除';
   return '待生成';
 });
@@ -368,6 +372,7 @@ async function generate(): Promise<void> {
     tag: props.tag,
     prompt: props.prompt,
     nl: props.nl,
+    comic: props.comic,
     negative: props.negative,
     characters: props.characters.map(character => ({ ...character })),
     size: effectiveSize.value,
@@ -392,7 +397,7 @@ async function generate(): Promise<void> {
       beginImage({
         backend: activeBackend(),
         model: backendStatus().model,
-        prompt: job.prompt,
+        prompt: job.comic || job.prompt,
         nl: job.nl,
         negative: job.negative,
         characters: job.characters,
@@ -433,7 +438,9 @@ async function generate(): Promise<void> {
       if (historyId !== null) safeHistory(() => failImage(historyId!, '', true));
       clearGen(slot, token);
       toastr.info(
-        `第 ${props.seq + 1} 张提示词 ${e.length} 字，超过 Latent 上限 ${e.limit}，已跳过；可在编辑弹窗删减后手动生成`,
+        props.comic
+          ? `第 ${props.seq + 1} 页漫画提示词 ${e.length} 字，加上画风前缀后超过 Latent 上限 ${e.limit}，已跳过；可重试该页或重新生成漫画提示词`
+          : `第 ${props.seq + 1} 张提示词 ${e.length} 字，超过 Latent 上限 ${e.limit}，已跳过；可在编辑弹窗删减后手动生成`,
         '柏宝绘',
       );
       return;
@@ -726,6 +733,7 @@ watch(hash, () => maybeAutoGenerate());
             <Icon name="palette" :size="15" />
           </button>
           <button
+            v-if="!isComic"
             class="bbi-fab"
             type="button"
             title="编辑提示词"

@@ -62,6 +62,7 @@ describe('Latent 配置库迁移', () => {
     expect(settings.latentApi.profiles[0].seed).toBe(42);
     expect(settings.latentApi.profiles[0].naturalLanguage).toBe(false);
     expect(settings.latentApi.profiles[0].forcedNsfw).toBe(true);
+    expect(settings.latentApi.profiles[0].promptScheme).toBe('builtin');
     expect(settings.latentApi.profiles[0].orientationLock).toBe('square');
     expect(settings.latentApi.activeProfileId).toBe(settings.latentApi.profiles[0].id);
   });
@@ -77,6 +78,7 @@ describe('Latent 配置库迁移', () => {
     expect(profile.sampler).toBe('euler');
     expect(profile.scheduler).toBe('moss');
     expect(profile.forcedNsfw).toBe(true);
+    expect(profile.promptScheme).toBe('builtin');
     expect(latentArtStylePrefix('custom')).toBe('');
   });
 
@@ -202,6 +204,27 @@ describe('Latent 配置库迁移', () => {
   it('profiles 是空数组(脏数据)→ 补一条,不抛', async () => {
     const { settings } = await hydrate({ latentApi: { profiles: [] } });
     expect(settings.latentApi.profiles).toHaveLength(1);
+  });
+
+  it('普通生图提示词方案逐配置保存；缺省/脏值回落原版，mosslayout 原样保留', async () => {
+    const { settings } = await hydrate({
+      latentApi: {
+        profiles: [
+          { id: 'lap_builtin', name: '原版', promptScheme: 'builtin' },
+          { id: 'lap_moss', name: 'Mosslayout', promptScheme: 'mosslayout' },
+          { id: 'lap_missing', name: '缺省' },
+          { id: 'lap_bad', name: '脏值', promptScheme: 'moss-layout' },
+          { id: 'lap_bad_type', name: '脏类型', promptScheme: true },
+        ],
+      },
+    });
+    expect(settings.latentApi.profiles.map(profile => profile.promptScheme)).toEqual([
+      'builtin',
+      'mosslayout',
+      'builtin',
+      'builtin',
+      'builtin',
+    ]);
   });
 
   it('activeProfileId 悬空 → 回落第一条', async () => {

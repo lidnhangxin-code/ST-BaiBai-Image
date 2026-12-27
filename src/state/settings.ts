@@ -716,6 +716,14 @@ export function latentArtStylePrefix(style: LatentArtStyle): string {
 }
 
 /**
+ * Latent 普通生图提示词方案。
+ * - builtin：插件原来的内置规范 + 思维链 + JSON 协议；
+ * - mosslayout：内置的 Mosslayout V11.46 净版（仅生图规则）。
+ * 只在默认后端为 Latent 原生 API、且非漫画模式时生效。
+ */
+export type LatentOrdinaryPromptScheme = 'builtin' | 'mosslayout';
+
+/**
  * 一套 Latent 原生 API 配置(画风配方):出图参数 + 提示词规范 + 预览图。
  *
  * 与 NAI 方案库同层:切换配置 = 整套参数与写法一起换。连接(url/key)不在这里,
@@ -740,6 +748,8 @@ export interface LatentApiProfile {
   naturalLanguage: boolean;
   /** 是否启用强制 NSFW 内置规范(默认开);关闭后按正文实际内容写,不追加强制状态。 */
   forcedNsfw: boolean;
+  /** 普通生图提示词方案；旧配置缺省为 builtin（原版），行为不变。 */
+  promptScheme: LatentOrdinaryPromptScheme;
   /** 画幅锁,比其它渠道多一档 square。 */
   orientationLock: OrientationLock;
   /** 书写规范;空串 = 回落设置页的全局 latentApiSpec(再空则内置默认)。 */
@@ -1083,6 +1093,11 @@ export interface WorldbookChainBook {
   name: string;
   importedAt: number;
   entries: WorldbookChainEntry[];
+}
+
+/** 漫画模式(独立大类):开启后同一配图流程改用漫画提示词文件,每页仍是普通生图卡片。 */
+export interface ComicModeSettings {
+  enabled: boolean;
 }
 
 /**
@@ -2121,6 +2136,8 @@ export interface ImageSettings {
   autoTag: AutoTagSettings;
   /** API 预设模式配置(镜像共享存储;真身在 extensionSettings['baibai_api_preset_settings'])。 */
   apiPresets: SharedApiPresetSettings;
+  /** 漫画模式:与普通插画二选一,默认关闭。 */
+  comicMode: ComicModeSettings;
   /** 世界书链(独立大类;开关打开时覆盖 autoTag / worldbookImages)。 */
   worldbookChain: WorldbookChainSettings;
   /** 排除设置(镜像共享存储;真身在 extensionSettings['baibai_exclude_settings'])。 */
@@ -2212,6 +2229,7 @@ export function newLatentApiProfile(name = '配置 1'): LatentApiProfile {
     seed: 0,
     naturalLanguage: true,
     forcedNsfw: true,
+    promptScheme: 'builtin',
     orientationLock: 'auto',
     spec: '',
     thinking: '',
@@ -2501,6 +2519,8 @@ function defaults(): ImageSettings {
       presetMode: false,
       fallbackWorldbookImages: true,
     },
+    // 后加大类:老配置无 comicMode 键 → 关,原有插画路径保持不变。
+    comicMode: { enabled: false },
     // 后加大类:老配置无此键 → 关、空书库,行为与加功能前完全一致。
     worldbookChain: {
       enabled: false,
@@ -2936,6 +2956,7 @@ function normalizeLatentApiProfile(
     seed: Math.max(0, Math.floor(clampNumber(o.seed, fallback.seed, 0, Number.MAX_SAFE_INTEGER))),
     naturalLanguage: typeof o.naturalLanguage === 'boolean' ? o.naturalLanguage : fallback.naturalLanguage,
     forcedNsfw: typeof o.forcedNsfw === 'boolean' ? o.forcedNsfw : fallback.forcedNsfw,
+    promptScheme: o.promptScheme === 'mosslayout' ? 'mosslayout' : 'builtin',
     orientationLock: normalizeOrientationLock(o.orientationLock),
     spec: text(o.spec, ''),
     thinking: text(o.thinking, ''),
@@ -4121,6 +4142,9 @@ function normalize(raw: unknown): ImageSettings {
     fallbackWorldbookImages:
       typeof rt.fallbackWorldbookImages === 'boolean' ? rt.fallbackWorldbookImages : true,
   };
+  // 后加大类:老配置无此键 → 关,原有插画路径保持不变。
+  const rc = (r.comicMode ?? {}) as Partial<ComicModeSettings>;
+  merged.comicMode = { enabled: typeof rc.enabled === 'boolean' ? rc.enabled : false };
   // 后加大类:老配置无 worldbookChain 键 → 关、空书库,行为与加功能前一致。
   merged.worldbookChain = normalizeWorldbookChain(r.worldbookChain);
   merged.excludes = normalizeExcludes(r.excludes);
@@ -4159,6 +4183,7 @@ function applyInto(target: ImageSettings, src: ImageSettings): void {
   target.channels = src.channels;
   target.assignments = src.assignments;
   target.autoTag = src.autoTag;
+  target.comicMode = src.comicMode;
   target.worldbookChain = src.worldbookChain;
   target.excludes = src.excludes;
   target.apiPresets = src.apiPresets;
