@@ -17,3 +17,9 @@ LittleWhiteBox-main/
 st-chatu8-main/
 ST-BaiBai-Image-main/
 PLAN-*.md
+
+# 根目录只保留项目清单与配置；参考世界书 / 提示词数据不进仓库
+/*.json
+!/manifest.json
+!/package.json
+!/tsconfig.json
