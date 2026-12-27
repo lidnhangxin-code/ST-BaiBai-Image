@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import {
+  CHAR_ARCHIVE_INVALID_WARNING,
+  CHAR_ARCHIVE_MISSING_WARNING,
+} from '@/autoTag/charArchive';
 import type { TargetSegment } from '@/autoTag/clean';
 import {
   flattenMossLayoutPrompts,
@@ -17,6 +21,10 @@ const CHARACTER_CAPTION =
   'A girl with long dark hair wearing a cream knit sweater sits on a wooden chair, holding a book open in her hands, soft lamplight on her face.';
 const OBJECT_CAPTION =
   'A wooden table beside the window holds a small brass lamp that casts warm light across the book.';
+
+function archiveComment(changes: unknown): string {
+  return `<!-- bbiCharProfile\n${JSON.stringify({ changes })}\n-->`;
+}
 
 function layoutJson(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
@@ -50,6 +58,7 @@ describe('Mosslayout 输出解析', () => {
     const raw = `<anima_tag_think>思考里可能出现 <image>示例</image> 也不该被当成结果。</anima_tag_think>\n<images>\n${imageBlock()}\n</images>`;
     const plan = parseMossLayoutPlan(raw, segments);
     expect(plan.changes).toEqual([]);
+    expect(plan.charArchiveWarning).toBe(CHAR_ARCHIVE_MISSING_WARNING);
     expect(plan.images).toHaveLength(1);
     const image = plan.images[0];
     expect(image.position).toBe('P2');
@@ -62,6 +71,81 @@ describe('Mosslayout 输出解析', () => {
     expect(image.nl).not.toContain('bbox');
     expect(image.nl).not.toContain('"summary"');
     expect(image.nl).not.toContain('anima_tag_think');
+  });
+
+  it('提取 <images> 前的角色档案，不泄漏进 caption，位置按本楼最后一段', () => {
+    const raw = `<anima_tag_think>${archiveComment([
+      { name: '思考里的假档', field: 'new', fields: { hair: 'long hair', eyes: 'blue eyes' } },
+    ])}</anima_tag_think>
+${archiveComment([
+  {
+    name: '小雪',
+    field: 'new',
+    fields: { sex: '1girl', hair: 'long silver hair', eyes: 'red eyes' },
+    reason: '首次出场',
+  },
+  {
+    name: '小雪',
+    field: 'hair',
+    value: 'short silver hair',
+    reason: '永久剪发',
+  },
+])}
+<images>
+${imageBlock()}
+</images>`;
+    const plan = parseMossLayoutPlan(raw, segments);
+    expect(plan.charArchiveWarning).toBeUndefined();
+    expect(plan.changes).toHaveLength(2);
+    expect(plan.changes[0]).toMatchObject({
+      name: '小雪',
+      field: 'new',
+      reason: '首次出场',
+      position: 'P2',
+      sourceLine: 7,
+    });
+    expect(JSON.parse(plan.changes[0].value)).toEqual({
+      sex: '1girl',
+      hair: 'long silver hair',
+      eyes: 'red eyes',
+    });
+    expect(plan.changes[1]).toMatchObject({
+      name: '小雪',
+      field: 'hair',
+      value: 'short silver hair',
+      position: 'P2',
+      sourceLine: 7,
+    });
+    expect(plan.images).toHaveLength(1);
+    expect(plan.images[0].nl).toBe(`${SUMMARY} ${CHARACTER_CAPTION} ${OBJECT_CAPTION}`);
+    expect(JSON.stringify(plan)).not.toContain('bbiCharProfile');
+    expect(JSON.stringify(plan)).not.toContain('思考里的假档');
+  });
+
+  it('思考块里的示例档案不会被当成真实档案', () => {
+    const raw = `<anima_tag_think>${archiveComment([
+      { name: '假角色', field: 'new', fields: { hair: 'long hair', eyes: 'blue eyes' } },
+    ])}</anima_tag_think>
+<images>${imageBlock()}</images>`;
+    const plan = parseMossLayoutPlan(raw, segments);
+    expect(plan.changes).toEqual([]);
+    expect(plan.charArchiveWarning).toBe(CHAR_ARCHIVE_MISSING_WARNING);
+    expect(plan.images).toHaveLength(1);
+    expect(plan.images[0].nl).toBe(`${SUMMARY} ${CHARACTER_CAPTION} ${OBJECT_CAPTION}`);
+    expect(JSON.stringify(plan)).not.toContain('假角色');
+  });
+
+  it('档案块格式有误时仍返回图片，并提示本次未更新档案', () => {
+    const raw = `<!-- bbiCharProfile
+{"changes": "oops"}
+-->
+<images>${imageBlock()}</images>`;
+    const plan = parseMossLayoutPlan(raw, segments);
+    expect(plan.changes).toEqual([]);
+    expect(plan.charArchiveWarning).toBe(CHAR_ARCHIVE_INVALID_WARNING);
+    expect(plan.images).toHaveLength(1);
+    expect(plan.images[0].nl).toBe(`${SUMMARY} ${CHARACTER_CAPTION} ${OBJECT_CAPTION}`);
+    expect(JSON.stringify(plan)).not.toContain('bbiCharProfile');
   });
 
   it('方图 1024x1024 映射为 square，竖图 832x1248 映射为 portrait', () => {

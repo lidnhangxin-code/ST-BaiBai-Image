@@ -1,4 +1,5 @@
 import type { ChatMsg } from '@/api/client';
+import { CHARACTER_ARCHIVE_PROMPT } from '@/autoTag/charArchive';
 import type { PreparedTargetText } from '@/autoTag/clean';
 import {
   buildWorldbookChainMessages,
@@ -34,10 +35,12 @@ export const MOSS_LAYOUT_ADAPTER = `【柏宝绘 · Mosslayout 普通生图适�
 - 下游出图走 latent.moe 原生 MOSS-Image 接口，只接收一段纯文本正向提示词。插件仍按本预设的 A 档 layout JSON 读取输出，但只会把 summary.caption 与各 item.caption 按顺序拼成文本发给模型；bbox、label 与坐标不会传给下游。因此每个 caption 都要写成独立、完整、可直接阅读的英文画面描述句，画面必需的信息（人物、外貌、服装、姿态、接触/支撑、表情视线、场景、光线）全部写进 caption，不要依赖 bbox 或调用块补足语义。
 - 本插件没有预设中的角色/服装调用系统：不要输出 \${...}$ 或 $$...$$ 调用块，也不要把它们留在 caption 里。角色与服装一律展开为文字；固定外貌可用后文 <可用绘图角色列表> 中的资料，没有列出的角色按正文与上下文描写。
 - 张数按预设的“生图数量”要求（默认 5 张）；每张必须是一个静止画面，不画分镜或拼图。
-- 只输出一个思考块与一个 <images>…</images> 图片集：<images> 内逐张写 <image> 块，每块依次包含 <regex>、<title_styled>、思考块、<size>、<prompts>；<prompts> 只写一行 A 档 layout JSON。不要 Markdown 代码围栏，不要在图片集外写解释。
+- 输出顺序：只输出一个思考块，紧接一个 <!-- bbiCharProfile ... --> 角色档案注释，再输出一个 <images>…</images> 图片集：<images> 内逐张写 <image> 块，每块依次包含 <regex>、<title_styled>、思考块、<size>、<prompts>；<prompts> 只写一行 A 档 layout JSON。不要 Markdown 代码围栏，不要在图片集外写解释。
 - <regex> 必须是 <剧情原文> 中唯一、完整、可定位的一段原句（单行），插件据此决定插图位置；不要把 <regex> 写成占位文本。
 - <size> 只使用 1248x832（横）、832x1248（竖）、1024x1024（方），bbox 按对应画布计算。
-- 最终发给 latent.moe 的提示词（插件会在 caption 文本前拼上渠道画风句）上限 2000 字符：请让每张的 caption 总长留出余量，优先保留人物、服装、动作、接触/支撑与场景光线，删掉重复修饰。`;
+- 最终发给 latent.moe 的提示词（插件会在 caption 文本前拼上渠道画风句）上限 2000 字符：请让每张的 caption 总长留出余量，优先保留人物、服装、动作、接触/支撑与场景光线，删掉重复修饰。
+
+${CHARACTER_ARCHIVE_PROMPT}`;
 
 let cachedBook: WorldbookChainBook | null = null;
 

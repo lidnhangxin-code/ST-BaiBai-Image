@@ -44,6 +44,8 @@ export interface ImagePlan {
   changes: CharChange[];
   /** 漫画模式超量时，按单楼最多图片数截去的页数；普通流程无此字段。 */
   trimmedComicPages?: number;
+  /** 漫画/Mosslayout：模型漏掉或写坏角色档案块时的提示，不影响图片落盘。 */
+  charArchiveWarning?: string;
 }
 
 /** AI 输出的单条角色变更(宽松形状;解析后字段全部合法才保留)。 */
@@ -229,7 +231,7 @@ export function parseImagePlan(
 
   return {
     images: limitedImages,
-    changes: parseChanges(parsed.changes, positions),
+    changes: parseCharacterChanges(parsed.changes, positions),
   };
 }
 
@@ -253,6 +255,12 @@ function firstPosition(positions: Map<string, number>): { position: string; sour
   return { position: '', sourceLine: 0 };
 }
 
+function lastPosition(positions: Map<string, number>): { position: string; sourceLine: number } {
+  let last = { position: '', sourceLine: 0 };
+  for (const [position, sourceLine] of positions) last = { position, sourceLine };
+  return last;
+}
+
 /** 建档字段:hair 与 eyes 是二次元身份锚点,缺任一条则该条建档不可用(调用方丢弃)。 */
 function parseNewFields(raw: Record<string, unknown>): string | null {
   const fields: Partial<Record<CharTagField, string>> = {};
@@ -265,7 +273,17 @@ function parseNewFields(raw: Record<string, unknown>): string | null {
   return JSON.stringify(fields);
 }
 
-function parseChanges(raw: unknown, positions: Map<string, number>): CharChange[] {
+export interface CharacterChangeParseOptions {
+  /** 特殊模式统一按本楼生效：忽略模型自报位置，归档到最后一个目标段落。 */
+  floorWide?: boolean;
+}
+
+/** 解析角色档案 changes：单条坏只丢该条；普通模式保留精确位置门控。 */
+export function parseCharacterChanges(
+  raw: unknown,
+  positions: Map<string, number>,
+  options: CharacterChangeParseOptions = {},
+): CharChange[] {
   if (!Array.isArray(raw)) return [];
   const out: CharChange[] = [];
   for (const item of raw) {
@@ -275,10 +293,15 @@ function parseChanges(raw: unknown, positions: Map<string, number>): CharChange[
     const fieldRaw = typeof o.field === 'string' ? o.field.trim() : '';
     if (!name || !HISTORY_FIELDS.has(fieldRaw)) continue;
     const field = fieldRaw as CharTagHistoryField;
-    const parsedPosition = parsePosition(o.position ?? o.at, positions);
-    // 建档全楼生效,位置只作记录,缺失就回落首位;永久变化必须知道从哪生效,位置坏 = 丢弃
-    if (!parsedPosition && field !== 'new') continue;
-    const { position, sourceLine } = parsedPosition ?? firstPosition(positions);
+    let where = parsePosition(o.position ?? o.at, positions);
+    if (options.floorWide) {
+      where = lastPosition(positions);
+    } else if (!where) {
+      // 建档全楼生效,位置只作记录,缺失就回落首位;永久变化必须知道从哪生效,位置坏 = 丢弃
+      if (field !== 'new') continue;
+      where = firstPosition(positions);
+    }
+    const { position, sourceLine } = where;
     let value = typeof o.value === 'string' ? o.value.trim() : '';
     const fields =
       o.fields && typeof o.fields === 'object' && !Array.isArray(o.fields)

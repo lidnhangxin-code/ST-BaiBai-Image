@@ -1,4 +1,5 @@
 import type { ImageInsertion, ImagePlan } from '@/autoTag/protocol';
+import { extractCharacterArchive } from '@/autoTag/charArchive';
 import type { TargetSegment } from '@/autoTag/clean';
 import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
 
@@ -33,9 +34,12 @@ export function parseComicPlan(
 ): ImagePlan {
   if (!segments.length) throw new Error('目标正文没有可插入位置');
   const maxPages = Math.max(1, Math.floor(Number(options.maxPages) || COMIC_DEFAULT_MAX_PAGES));
-  let cleaned = String(raw ?? '')
+  const stripped = String(raw ?? '')
     .replace(/<(?:think|thinking)\b[^>]*>[\s\S]*?<\/(?:think|thinking)>/gi, '')
     .replace(/<now_plot\b[^>]*>[\s\S]*?<\/now_plot>/gi, '');
+  // 档案块只在思考块 / now_plot 之外识别；先取出并从文本剥离，避免进入分镜。
+  const archive = extractCharacterArchive(stripped, segments);
+  let cleaned = archive.text;
   // 有些模型会把 now_plot 或前言留到 comicPlan 之前；从计划注释处起读，避免误收前言里的示例块。
   const planMatch = cleaned.match(/<!--\s*comicPlan\b([\s\S]*?)-->/i);
   if (planMatch) {
@@ -75,5 +79,10 @@ export function parseComicPlan(
       comic: body,
     };
   });
-  return { images, changes: [], ...(trimmedComicPages ? { trimmedComicPages } : {}) };
+  return {
+    images,
+    changes: archive.changes,
+    ...(trimmedComicPages ? { trimmedComicPages } : {}),
+    ...(archive.warning ? { charArchiveWarning: archive.warning } : {}),
+  };
 }

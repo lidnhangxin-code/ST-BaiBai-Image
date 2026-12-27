@@ -47,7 +47,7 @@ import { computed, onMounted, ref } from 'vue';
 /**
  * 角色管理 —— 两层固定外貌库:
  * - 全局库:跨所有聊天生效的只读模板,AI 永不修改,仅手动维护(适合玩家角色等固定形象)。
- * - 本聊天库:仅当前聊天,柏宝书自动建档、AI 随剧情变更;同名时优先于全局。
+ * - 当前聊天库:仅当前聊天,柏宝绘在普通插图 / 漫画 / Mosslayout 生图时自动建档、随剧情变更;同名时优先于全局。
  * 外貌按字段记录(sex/hair/eyes/...),拼接结果即最终 tag;生成 tag 时 AI 照抄库中字段,
  * 残留的 @角色名 占位符由插件兜底替换 —— 外貌稳定不漂移。
  */
@@ -574,7 +574,7 @@ function sourceLabel(entry: CharTagEntry): string {
       <div class="bbi-fold-wrap" :class="{ 'is-collapsed': !chatShown }">
         <div class="bbi-fold-inner">
           <p class="bbi-field-hint">
-            仅当前聊天生效:柏宝书角色自动建档,AI 随剧情报告永久变化;可查看历史并回滚。
+            仅当前聊天生效:柏宝绘在普通插图、漫画与 Mosslayout 生图时自动建档,AI 随剧情报告永久变化;实时衣着只留在当页画面;可查看历史并回滚。
           </p>
           <ul v-if="chatEntries.length" class="bbi-char-grid">
           <li v-for="entry in chatEntries" :key="entry.name" class="bbi-char-card">
@@ -610,7 +610,7 @@ function sourceLabel(entry: CharTagEntry): string {
           </li>
           </ul>
           <p v-else class="bbi-char-empty">
-            本聊天还没有角色。生成 tag 时柏宝书角色会自动建档,也可点右上角「+」手动补。
+            本聊天还没有角色。生图时柏宝绘会自动建档（实时衣着只留在当页画面，不进档案），也可点右上角「＋」手动补。
           </p>
         </div>
       </div>

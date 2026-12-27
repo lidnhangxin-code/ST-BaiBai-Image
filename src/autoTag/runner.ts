@@ -881,7 +881,8 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
 
     // 单槽重写不落 changes:首次全量分析已为整楼建过档,这里再应用一次只会产生
     // 重复的建档/变更记录;库文本已含本楼增量(见上面 entriesBefore),AI 照抄即可。
-    const planOps = slot || comicOn || mossLayoutOn ? [] : planChangeOps(plan);
+    // 漫画 / Mosslayout 在同一次生图请求里顺带产出档案,与图片共用这一份写回。
+    const planOps = slot ? [] : planChangeOps(plan);
     // 锁定角色(全局库)不接受 AI changes:丢弃,不写入楼层、不参与 @替换。
     // 重放侧 applyCharTagOps 也会按锁定名再拦一次(旧消息里可能已存这类 ops)。
     const effectiveOps = lockedNames.size
@@ -1026,9 +1027,14 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       slot
         ? undefined
         : (msg: STMessage) => {
-            const updates: MessageExtraUpdate[] = [
-              { key: BBI_CHAR_EXTRA_KEY, value: makeCharTagFloorDelta(floorOps, swipeId ?? 0) },
-            ];
+            const updates: MessageExtraUpdate[] = [];
+            // 特殊模式档案块缺失/损坏时保留本楼已有增量，避免一次坏输出清掉此前建好的档案。
+            if (!plan.charArchiveWarning || !previousDelta) {
+              updates.push({
+                key: BBI_CHAR_EXTRA_KEY,
+                value: makeCharTagFloorDelta(floorOps, swipeId ?? 0),
+              });
+            }
             const injection = focusState.injection;
             if (focusGroups && injection) {
               const store = readStore(msg);
@@ -1058,7 +1064,12 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         );
       }
       recomputeCharTags();
+      if (plan.charArchiveWarning) {
+        console.warn(`[柏宝绘] 第 ${floor} 楼：${plan.charArchiveWarning}`);
+        toastr.warning(plan.charArchiveWarning, '柏宝绘');
+      }
       if (rebaseNote) console.info(`[柏宝绘] 第 ${floor} 楼 tag 位置重定位:${rebaseNote}`);
+      const archiveNote = floorOps.length ? `，已更新 ${floorOps.length} 项角色档案` : '';
       if (plan.images.length) {
         toastr.success(
           comicOn
@@ -1066,16 +1077,16 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
                 plan.trimmedComicPages
                   ? `（模型多返回 ${plan.trimmedComicPages} 页，已按单楼最多 ${comicPageLimit} 页截取）`
                   : ''
-              }`
+              }${archiveNote}`
             : mossLayoutOn
-              ? `已生成 ${plan.images.length} 个 Mosslayout 生图提示词，正在出图`
-              : `已在第 ${floor} 楼插入 ${plan.images.length} 个生图 tag`,
+              ? `已生成 ${plan.images.length} 个 Mosslayout 生图提示词，正在出图${archiveNote}`
+              : `已在第 ${floor} 楼插入 ${plan.images.length} 个生图 tag${archiveNote}`,
           '柏宝绘',
         );
       } else if (opts.manual) {
-        toastr.info('模型认为本楼没有值得插图的画面', '柏宝绘');
+        toastr.info(`模型认为本楼没有值得插图的画面${archiveNote}`, '柏宝绘');
       } else {
-        console.debug(`[柏宝绘] 第 ${floor} 楼无需插图`);
+        console.debug(`[柏宝绘] 第 ${floor} 楼无需插图${archiveNote}`);
       }
       return;
     }

@@ -1,4 +1,5 @@
 import type { TargetSegment } from '@/autoTag/clean';
+import { extractCharacterArchive } from '@/autoTag/charArchive';
 import type { ImageInsertion, ImagePlan } from '@/autoTag/protocol';
 import {
   normalizeOrientation,
@@ -171,7 +172,10 @@ export function parseMossLayoutPlan(
   options: MossLayoutParseOptions = {},
 ): ImagePlan {
   if (!segments.length) throw new Error('目标正文没有可插入位置');
-  const cleaned = String(raw ?? '').replace(THINK_TAG_PATTERN, '');
+  const stripped = String(raw ?? '').replace(THINK_TAG_PATTERN, '');
+  // 思考块已先剥离：其中的示例档案不算数；真实档案取出后不进入 caption。
+  const archive = extractCharacterArchive(stripped, segments);
+  const cleaned = archive.text;
   const wrapper = cleaned.match(/<images\b[^>]*>([\s\S]*?)<\/images>/i);
   const source = wrapper ? wrapper[1] : cleaned;
   const blocks = [...source.matchAll(/<image\b[^>]*>([\s\S]*?)<\/image>/gi)].map(match => match[1] ?? '');
@@ -206,5 +210,9 @@ export function parseMossLayoutPlan(
     used.add(position);
   }
   if (!images.length) throw new Error('Mosslayout 返回的 <image> 块没有可用的 <prompts> 画面描述');
-  return { images, changes: [] };
+  return {
+    images,
+    changes: archive.changes,
+    ...(archive.warning ? { charArchiveWarning: archive.warning } : {}),
+  };
 }

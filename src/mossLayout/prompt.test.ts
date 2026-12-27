@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { CHARACTER_ARCHIVE_PROMPT } from '@/autoTag/charArchive';
 import {
   buildMossLayoutMessages,
   MOSS_LAYOUT_ADAPTER,
@@ -87,6 +88,14 @@ describe('Mosslayout V11.46 净版快照', () => {
 });
 
 describe('Mosslayout 消息组装', () => {
+  it('适配说明包含同一次请求的角色档案契约', () => {
+    expect(MOSS_LAYOUT_ADAPTER).toContain(CHARACTER_ARCHIVE_PROMPT);
+    expect(MOSS_LAYOUT_ADAPTER).toContain('bbiCharProfile');
+    expect(MOSS_LAYOUT_ADAPTER).toContain('hair 必须');
+    expect(MOSS_LAYOUT_ADAPTER).toContain('eyes 必须');
+    expect(MOSS_LAYOUT_ADAPTER).toContain('实时');
+  });
+
   it('适配说明置顶，正文/上下文/角色列表占位符与变量均被替换，触发条目按正文匹配', () => {
     const context = {
       chat: [

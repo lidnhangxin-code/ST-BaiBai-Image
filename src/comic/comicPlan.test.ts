@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import {
+  CHAR_ARCHIVE_INVALID_WARNING,
+  CHAR_ARCHIVE_MISSING_WARNING,
+  CHARACTER_ARCHIVE_PROMPT,
+} from '@/autoTag/charArchive';
 import { prepareTargetText } from '@/autoTag/clean';
 import { injectImageTags } from '@/autoTag/protocol';
 import { rebaseImagePositions } from '@/autoTag/rebase';
@@ -22,6 +27,10 @@ function planComment(total: number): string {
 - 第1页：雨夜重逢
 - 总页数：${total}页
 -->`;
+}
+
+function archiveComment(changes: unknown): string {
+  return `<!-- bbiCharProfile\n${JSON.stringify({ changes })}\n-->`;
 }
 
 describe('漫画提示词文件', () => {
@@ -69,6 +78,40 @@ describe('漫画提示词文件', () => {
     expect(adapter).toContain('上限是天花板');
   });
 
+  it('适配说明追加同一次请求的角色档案契约', () => {
+    const adapter = buildComicAdapter(120, 2000);
+    expect(adapter).toContain(CHARACTER_ARCHIVE_PROMPT);
+    expect(adapter).toContain('bbiCharProfile');
+    expect(adapter).toContain('hair 必须');
+    expect(adapter).toContain('eyes 必须');
+    expect(adapter).toContain('body 必须同时写明稳定体型与胸型');
+    expect(adapter).toContain('实时');
+  });
+
+  it('适配说明用角色库优先级与体型锁定覆盖世界书默认外貌', () => {
+    const adapter = buildComicAdapter(120, 2000);
+    expect(adapter).toContain('【角色固定外貌与体型锁定（优先于上方漫画规则）】');
+    expect(adapter).toContain('每一页正文会单独作为该页完整的生图提示词发给生图模型');
+    expect(adapter).toContain('看不到本说明、角色库、角色卡、世界书或前后页');
+    expect(adapter).toContain('即使本页只用“她/他”指代、即使上一页已经写过');
+    expect(adapter).toContain('至少包含发色、瞳色、体型与胸型');
+    expect(adapter).toContain('【角色固定外貌库】为最高优先级来源');
+    expect(adapter).toContain('优先于角色卡、世界书旧设定和通用示例');
+    expect(adapter).toContain('每一页该角色第一次出现的格子里');
+    expect(adapter).toContain('body=flat chest');
+    expect(adapter).toContain('胸部平坦、平胸');
+    expect(adapter).toContain('body=small breasts');
+    expect(adapter).toContain('小胸、胸部小巧');
+    expect(adapter).toContain('严禁把平胸、小胸改写成丰满、大胸、巨乳');
+    expect(adapter).toContain('在本次角色档案的 body 字段补写');
+    expect(adapter.indexOf('【角色固定外貌与体型锁定')).toBeGreaterThan(
+      adapter.indexOf('每页正文最多'),
+    );
+    expect(adapter.indexOf('【角色固定外貌与体型锁定')).toBeLessThan(
+      adapter.indexOf(CHARACTER_ARCHIVE_PROMPT),
+    );
+  });
+
   it('单楼上限随设置变化：上限 1 时说明只出一页，上限 3 时写三页', () => {
     expect(buildComicAdapter(0, 2000, 1)).toContain('最多只出 1 页漫画');
     expect(buildComicAdapter(0, 2000, 3)).toContain('最多只出 3 页漫画');
@@ -97,6 +140,7 @@ image###（第二页·车厢）。
 </image>`;
     const plan = parseComicPlan(raw, segments);
     expect(plan.changes).toEqual([]);
+    expect(plan.charArchiveWarning).toBe(CHAR_ARCHIVE_MISSING_WARNING);
     expect(plan.images).toHaveLength(2);
     expect(plan.images[0]).toMatchObject({
       position: 'P2',
@@ -109,6 +153,75 @@ image###（第二页·车厢）。
       comic: '（第一页·雨夜站台）。\n右上格；她回头望向来路。\n\n中间格；远处车灯照出他的身影。',
     });
     expect(plan.images[1].comic).toBe('（第二页·车厢）。\n上方格；两人隔着人群对视。\n\n下方大格；他伸手，她也伸出手。');
+  });
+
+  it('提取同一次响应里的角色档案，并从漫画分镜中剥离', () => {
+    const raw = `<thinking>${archiveComment([
+      { name: '思考里的假档', field: 'new', fields: { hair: 'long hair', eyes: 'blue eyes' } },
+    ])}</thinking>
+${planComment(1)}
+${archiveComment([
+  {
+    name: '小雪',
+    field: 'new',
+    fields: { sex: '1girl', hair: 'long silver hair', eyes: 'red eyes' },
+    reason: '首次出场',
+  },
+])}
+<image>
+image###（第一页·站台）。\\n右上格；她的银发被风吹起。###
+</image>`;
+    const plan = parseComicPlan(raw, segments);
+    expect(plan.charArchiveWarning).toBeUndefined();
+    expect(plan.changes).toHaveLength(1);
+    expect(plan.changes[0]).toMatchObject({
+      name: '小雪',
+      field: 'new',
+      reason: '首次出场',
+      position: 'P2',
+      sourceLine: 1,
+    });
+    expect(JSON.parse(plan.changes[0].value)).toEqual({
+      sex: '1girl',
+      hair: 'long silver hair',
+      eyes: 'red eyes',
+    });
+    expect(plan.images).toHaveLength(1);
+    expect(plan.images[0].comic).toBe('（第一页·站台）。\n右上格；她的银发被风吹起。');
+    expect(JSON.stringify(plan)).not.toContain('bbiCharProfile');
+    expect(JSON.stringify(plan)).not.toContain('思考里的假档');
+  });
+
+  it('忽略 now_plot 与思考块里的假档案；缺真实档案时仍出图并告警', () => {
+    const fake = archiveComment([
+      { name: '假角色', field: 'new', fields: { hair: 'long hair', eyes: 'blue eyes' } },
+    ]);
+    const raw = `<thinking>${fake}</thinking>
+<now_plot>${fake}
+故事正文。</now_plot>
+${planComment(1)}
+<image>image###第一页正文###</image>`;
+    const plan = parseComicPlan(raw, segments);
+    expect(plan.changes).toEqual([]);
+    expect(plan.charArchiveWarning).toBe(CHAR_ARCHIVE_MISSING_WARNING);
+    expect(plan.images).toHaveLength(1);
+    expect(plan.images[0].comic).toBe('第一页正文');
+    expect(JSON.stringify(plan)).not.toContain('bbiCharProfile');
+    expect(JSON.stringify(plan)).not.toContain('假角色');
+  });
+
+  it('档案块格式有误时仍解析漫画，并提示本次未更新档案', () => {
+    const raw = `${planComment(1)}
+<!-- bbiCharProfile
+{"changes":
+-->
+<image>image###第一页正文###</image>`;
+    const plan = parseComicPlan(raw, segments);
+    expect(plan.changes).toEqual([]);
+    expect(plan.charArchiveWarning).toBe(CHAR_ARCHIVE_INVALID_WARNING);
+    expect(plan.images).toHaveLength(1);
+    expect(plan.images[0].comic).toBe('第一页正文');
+    expect(JSON.stringify(plan)).not.toContain('bbiCharProfile');
   });
 
   it('实际页数与 comicPlan 声明不符时报错', () => {
