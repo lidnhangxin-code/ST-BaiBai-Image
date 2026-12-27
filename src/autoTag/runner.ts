@@ -531,6 +531,8 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
   }
   // 漫画模式开启时由漫画分支接管自动路径(与「自动生成 tag」开关无关);单槽重写仍走旧链。
   const comicOn = settings.comicMode.enabled && !opts.slot;
+  // 与普通插画共用同一项「单楼最多图片数」；开跑时快照，中途改设置不影响本轮。
+  const comicPageLimit = Math.max(1, Math.floor(Number(settings.autoTag.maxImages) || 1));
   const worldbookOn = !comicOn && settings.autoTag.worldbookImages;
   const chainBook = comicOn ? null : activeWorldbook(settings.worldbookChain);
   const chainOn = chainBook !== null;
@@ -747,6 +749,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           anchors.text,
           latentComicPrompt(settings.latentApi, '').length,
           LATENT_API_PROMPT_LIMIT,
+          comicPageLimit,
         )
       : mossLayoutOn
         ? buildMossLayoutMessages(
@@ -791,7 +794,9 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     // 绿色成功),错误原样抛回 requestImagePlan 走下一轮——显示与行为同口径。
     // parseImagePlan 对坏输出抛错,「无画面」则是正常返回空数组。
     const parse = (raw: string): ImagePlan => {
-      if (comicOn) return parseComicPlan(raw, preparedTarget.segments);
+      if (comicOn) {
+        return parseComicPlan(raw, preparedTarget.segments, { maxPages: comicPageLimit });
+      }
       if (mossLayoutOn) {
         return parseMossLayoutPlan(raw, preparedTarget.segments, {
           maxImages: MOSS_LAYOUT_MAX_IMAGES,
@@ -868,6 +873,11 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     }
     const plan = attempted.plan;
     if (!comicOn) trimToProfile(plan, profile, mossLayoutOn);
+    if (comicOn && plan.trimmedComicPages) {
+      console.warn(
+        `[柏宝绘] 第 ${floor} 楼漫画超出单楼最多 ${comicPageLimit} 页，已截去后 ${plan.trimmedComicPages} 页`,
+      );
+    }
 
     // 单槽重写不落 changes:首次全量分析已为整楼建过档,这里再应用一次只会产生
     // 重复的建档/变更记录;库文本已含本楼增量(见上面 entriesBefore),AI 照抄即可。
@@ -1052,7 +1062,11 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       if (plan.images.length) {
         toastr.success(
           comicOn
-            ? `已生成 ${plan.images.length} 页漫画提示词，正在逐页出图`
+            ? `已生成 ${plan.images.length} 页漫画提示词，正在逐页出图${
+                plan.trimmedComicPages
+                  ? `（模型多返回 ${plan.trimmedComicPages} 页，已按单楼最多 ${comicPageLimit} 页截取）`
+                  : ''
+              }`
             : mossLayoutOn
               ? `已生成 ${plan.images.length} 个 Mosslayout 生图提示词，正在出图`
               : `已在第 ${floor} 楼插入 ${plan.images.length} 个生图 tag`,

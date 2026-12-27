@@ -2,10 +2,11 @@ import type { ImageInsertion, ImagePlan } from '@/autoTag/protocol';
 import type { TargetSegment } from '@/autoTag/clean';
 import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
 
-/** 单楼漫画页数硬上限；参考文件建议长章节 5–8 页，这里留出一点余量。 */
-export const COMIC_MAX_PAGES = 12;
+/** 调用方未传上限时的兜底值，与「单楼最多图片数」的默认值一致。 */
+export const COMIC_DEFAULT_MAX_PAGES = 2;
 
 export interface ComicPlanOptions {
+  /** 来自 autoTag.maxImages 的单楼页数上限；超出的页面按输出顺序截去。 */
   maxPages?: number;
 }
 
@@ -31,7 +32,7 @@ export function parseComicPlan(
   options: ComicPlanOptions = {},
 ): ImagePlan {
   if (!segments.length) throw new Error('目标正文没有可插入位置');
-  const maxPages = Math.max(1, Math.floor(Number(options.maxPages) || COMIC_MAX_PAGES));
+  const maxPages = Math.max(1, Math.floor(Number(options.maxPages) || COMIC_DEFAULT_MAX_PAGES));
   let cleaned = String(raw ?? '')
     .replace(/<(?:think|thinking)\b[^>]*>[\s\S]*?<\/(?:think|thinking)>/gi, '')
     .replace(/<now_plot\b[^>]*>[\s\S]*?<\/now_plot>/gi, '');
@@ -49,15 +50,15 @@ export function parseComicPlan(
     .replace(/<\/?image\b[^>]*>/gi, ' ');
   const blockMatches = [...source.matchAll(/image###([\s\S]*?)###/gi)];
   if (!blockMatches.length) throw new Error('漫画模式没有返回 image###…### 页块');
-  if (blockMatches.length > maxPages) {
-    throw new Error(`漫画模式返回了 ${blockMatches.length} 页，超过单楼上限 ${maxPages} 页`);
-  }
   if (declaredTotal !== null && declaredTotal !== blockMatches.length) {
     throw new Error(`漫画 comicPlan 声明 ${declaredTotal} 页，实际返回 ${blockMatches.length} 页`);
   }
+  // 模型仍超量时只保留输出顺序靠前的页，硬性遵守单楼上限。
+  const trimmedComicPages = Math.max(0, blockMatches.length - maxPages);
+  const keptMatches = blockMatches.slice(0, maxPages);
 
   const last = segments[segments.length - 1];
-  const images: ImageInsertion[] = blockMatches.map((match, index) => {
+  const images: ImageInsertion[] = keptMatches.map((match, index) => {
     const body = normalizePageBody(match[1] ?? '');
     if (!body) throw new Error(`漫画第 ${index + 1} 页内容为空`);
     if (FORBIDDEN_SUBTAG.test(body)) {
@@ -74,5 +75,5 @@ export function parseComicPlan(
       comic: body,
     };
   });
-  return { images, changes: [] };
+  return { images, changes: [], ...(trimmedComicPages ? { trimmedComicPages } : {}) };
 }

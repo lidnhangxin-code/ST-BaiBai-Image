@@ -42,6 +42,8 @@ export interface ImagePlan {
   images: ImageInsertion[];
   /** AI 报告的角色库变更(建档/字段更新);调用方负责落库。 */
   changes: CharChange[];
+  /** 漫画模式超量时，按单楼最多图片数截去的页数；普通流程无此字段。 */
+  trimmedComicPages?: number;
 }
 
 /** AI 输出的单条角色变更(宽松形状;解析后字段全部合法才保留)。 */

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { prepareTargetText } from '@/autoTag/clean';
 import { injectImageTags } from '@/autoTag/protocol';
 import { rebaseImagePositions } from '@/autoTag/rebase';
-import { COMIC_MAX_PAGES, parseComicPlan } from '@/comic/comicPlan';
+import { COMIC_DEFAULT_MAX_PAGES, parseComicPlan } from '@/comic/comicPlan';
 import { parseImageTagContent, parseImageTags } from '@/st/imageTagRegex';
 import {
   buildComicAdapter,
@@ -54,11 +54,25 @@ describe('漫画提示词文件', () => {
     expect(entries.map(entry => entry.content)).toEqual(['A', 'C']);
   });
 
-  it('适配说明为画风前缀预留长度并保留 2000 字符上限', () => {
+  it('适配说明为画风前缀预留长度，并写明 2000 字符与本次页数上限', () => {
     const adapter = buildComicAdapter(120, 2000);
     expect(adapter).toContain('1880');
     expect(adapter).toContain('2000');
     expect(adapter).toContain('<now_plot>');
+    expect(adapter).toContain('最多只出 2 页漫画');
+    expect(adapter).toContain('NSFW');
+    expect(adapter).toContain('亲密接触');
+    expect(adapter).toContain('情欲高潮');
+    expect(adapter).toContain('关键冲突');
+    expect(adapter).toContain('通常一页即可');
+    expect(adapter).toContain('优先于前面文件里按字数拆页');
+    expect(adapter).toContain('上限是天花板');
+  });
+
+  it('单楼上限随设置变化：上限 1 时说明只出一页，上限 3 时写三页', () => {
+    expect(buildComicAdapter(0, 2000, 1)).toContain('最多只出 1 页漫画');
+    expect(buildComicAdapter(0, 2000, 3)).toContain('最多只出 3 页漫画');
+    expect(buildComicAdapter(0, 2000, 0)).toContain('最多只出 2 页漫画');
   });
 });
 
@@ -112,9 +126,31 @@ image###（第二页·车厢）。
     expect(() => parseComicPlan(raw, segments)).toThrow(/保留标签/);
   });
 
-  it('页数超过单楼硬上限时报错', () => {
-    const pages = Array.from({ length: COMIC_MAX_PAGES + 1 }, (_, index) => `image###第${index + 1}页正文###`).join('\n');
-    expect(() => parseComicPlan(pages, segments)).toThrow(/超过单楼上限/);
+  it('默认兜底上限与单楼最多图片数默认值一致', () => {
+    expect(COMIC_DEFAULT_MAX_PAGES).toBe(2);
+  });
+
+  it('模型超过本次单楼上限时只保留前面的页，并记录截去的页数', () => {
+    const pages = Array.from({ length: 4 }, (_, index) => `image###第${index + 1}页正文###`).join('\n');
+    const plan = parseComicPlan(`${planComment(4)}\n${pages}`, segments, { maxPages: 2 });
+    expect(plan.images.map(image => image.comic)).toEqual(['第1页正文', '第2页正文']);
+    expect(plan.trimmedComicPages).toBe(2);
+
+    const single = parseComicPlan(pages, segments, { maxPages: 1 });
+    expect(single.images).toHaveLength(1);
+    expect(single.images[0].comic).toBe('第1页正文');
+    expect(single.trimmedComicPages).toBe(3);
+
+    const within = parseComicPlan(pages, segments, { maxPages: 5 });
+    expect(within.images).toHaveLength(4);
+    expect(within.trimmedComicPages).toBeUndefined();
+  });
+
+  it('上限放大到设置值时不再受旧的固定页数限制', () => {
+    const pages = Array.from({ length: 6 }, (_, index) => `image###第${index + 1}页正文###`).join('\n');
+    const plan = parseComicPlan(pages, segments, { maxPages: 6 });
+    expect(plan.images).toHaveLength(6);
+    expect(plan.trimmedComicPages).toBeUndefined();
   });
 
   it('解析结果经现有重定位与注入后，按页序追加在整楼末尾', () => {
