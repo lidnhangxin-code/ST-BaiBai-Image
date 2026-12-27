@@ -325,7 +325,12 @@ export async function generateLatentApiImage(
 ): Promise<LatentApiImageOutput> {
   if (!conn.key.trim()) throw new LatentApiError('请先填写 Latent API Key');
   const comic = values.comic?.trim() ?? '';
-  if (!comic && !values.prompt.trim()) throw new LatentApiError('正向提示词不能为空');
+  const hasPromptContent = Boolean(
+    values.prompt.trim() ||
+    values.nl.trim() ||
+    values.characters.some(character => character.tag.trim() || character.nl?.trim()),
+  );
+  if (!comic && !hasPromptContent) throw new LatentApiError('正向提示词不能为空');
   const prompt = comic ? latentComicPrompt(conn, comic) : latentApiPrompt(conn, values);
   let finalPrompt = prompt;
   if (prompt.length > LATENT_API_PROMPT_LIMIT) {
