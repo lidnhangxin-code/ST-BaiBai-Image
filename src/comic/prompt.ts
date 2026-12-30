@@ -10,9 +10,12 @@ import {
 import { roleLabel } from '@/autoTag/prompt';
 import type { STContext } from '@/st/context';
 
+import type { ComicPromptScheme } from './scheme';
 import rawPromptBook from './prompts/moss-dynamic-pages-v3.json?raw';
+import rawCinematicPromptBook from './prompts/moss-cinematic-v8.json?raw';
 
 export const COMIC_PROMPT_FILE = 'MOSS中文-动态多页版-v3（画风由智绘姬控制）.json';
+export const COMIC_CINEMATIC_PROMPT_FILE = 'MOSS坐标_全彩映画_V8.json';
 
 export interface ComicPromptEntry {
   order: number;
@@ -65,11 +68,14 @@ export function parseComicPromptBook(raw: unknown, fallbackName = COMIC_PROMPT_F
   return entries.map(({ index: _index, ...entry }) => entry);
 }
 
-const builtinPromptEntries = parseComicPromptBook(rawPromptBook);
+const builtinPromptEntries: Record<ComicPromptScheme, readonly ComicPromptEntry[]> = {
+  dynamic: parseComicPromptBook(rawPromptBook),
+  cinematic: parseComicPromptBook(rawCinematicPromptBook, COMIC_CINEMATIC_PROMPT_FILE),
+};
 const EMPTY_LIBRARY = '（当前角色库为空）';
 
-export function comicPromptEntries(): readonly ComicPromptEntry[] {
-  return builtinPromptEntries;
+export function comicPromptEntries(scheme: ComicPromptScheme = 'dynamic'): readonly ComicPromptEntry[] {
+  return builtinPromptEntries[scheme] ?? builtinPromptEntries.dynamic;
 }
 
 /** 把文件里的插件占位符换成当前角色库；两个通用列表按约定置空。 */
@@ -109,6 +115,25 @@ export function buildComicAdapter(prefixLength: number, maxChars: number, maxPag
   ].join('\n');
 }
 
+export function buildCinematicComicAdapter(prefixLength: number, maxChars: number, maxPages = 2): string {
+  const budget = Math.max(1, Math.floor(maxChars - Math.max(0, prefixLength)));
+  const pages = Math.max(1, Math.floor(Number(maxPages) || 2));
+  return [
+    '【柏宝绘 · 全彩映画 V8 漫画适配说明】',
+    '本次是独立的一次漫画提示词生成请求，不是续写聊天。下方【待改编正文】已经写完，请把它当作本轮正文，直接按上面的全彩映画 V8 规则为它产出画面。',
+    '只输出 `<!-- comicPlan ... -->` 注释、紧随其后的 `<!-- bbiCharProfile ... -->` 角色档案注释，以及逐页的 `<image>image###……###</image>` 块。不要输出 `<now_plot>`、思考块、解释或复述正文。',
+    'V8 原预设的五张固定图、前两张海报、海报文案排版、图片序号分工、`<images>`/`<prompts>`/layout JSON、bbox、坐标、`<regex>` 锚点与 `$...$` 调用块全部停用。这里不生成海报或封面，不输出 JSON、英文 caption 或字段名；只把 V8 的镜头语言、分镜、微表情、材质受力与全彩光影融进中文漫画正文。',
+    '每一页是一张完整的全彩整页多格漫画，不是单幅插画或角色立绘；一页对应一个 `image###…###` 块。分镜之间输出实际换行，不要输出字面的反斜杠加 n。',
+    `【本次页数与选页偏好】本楼最多只出 ${pages} 页漫画，页数上限来自用户的「单楼最多图片数」。只挑最值得画成整页的重点瞬间，上限是天花板，不是必须写满的指标。`,
+    '优先选 NSFW、暧昧挑逗、亲密接触、情欲高潮等成人向高张力画面；其次选关键冲突、情绪爆发、重要转折、强烈视觉冲击等剧情高光。日常寒暄、普通过渡、重复描写、纯心理活动、缺少画面价值的过场直接省略。通常一页即可；只有正文确实存在多个彼此独立、都值得单独成页的高光时才用多页，不要凑数拆页或重复同一画面。',
+    '多页时按剧情先后输出，页面之间内容不要重复。最终 comicPlan 声明的总页数与实际 image### 块数必须一致，并且不超过本次上限；如果模型仍返回超过上限的页数，插件只保留排在前面的页。',
+    '画风由出图渠道统一注入的前缀控制。页正文照全彩映画规则写成分镜描述，但不要写画风词、上色渲染词、质量口号、英文 layout 或参数。每页正文与画风前缀合计必须控制在 ' + maxChars + ' 字符以内；当前画风前缀占 ' + Math.max(0, Math.floor(prefixLength)) + ' 字符，每页正文最多 ' + budget + ' 字符。重点格把预算用在动作、接触受力、微表情、材质与光影上，避免空洞堆词。',
+    '不要写「请画」「生成一张」等指令口吻；中文正文里不出现【】、冒号分栏、Markdown 或 JSON。台词、拟声和需要实际画出的字照规则用「」括起。',
+    COMIC_BODY_LOCK_PROMPT,
+    CHARACTER_ARCHIVE_PROMPT,
+  ].join('\n');
+}
+
 export function buildComicMessages(
   context: STContext,
   targetFloor: number,
@@ -117,16 +142,22 @@ export function buildComicMessages(
   prefixLength = 0,
   maxChars = 2000,
   maxPages = 2,
+  scheme: ComicPromptScheme = 'dynamic',
 ): ChatMsg[] {
   const messages: ChatMsg[] = [];
   const charCard = fetchCharCard(context);
   if (charCard) messages.push({ role: 'system', content: buildCharCardSystem(charCard) });
   const persona = fetchUserPersona(context);
   if (persona) messages.push({ role: 'system', content: buildPersonaSystem(persona) });
-  for (const entry of builtinPromptEntries) {
+  for (const entry of comicPromptEntries(scheme)) {
     messages.push({ role: 'system', content: renderComicPromptEntry(entry, libraryText) });
   }
-  messages.push({ role: 'system', content: buildComicAdapter(prefixLength, maxChars, maxPages) });
+  messages.push({
+    role: 'system',
+    content: scheme === 'cinematic'
+      ? buildCinematicComicAdapter(prefixLength, maxChars, maxPages)
+      : buildComicAdapter(prefixLength, maxChars, maxPages),
+  });
   const targetText = preparedTarget.segments.map(segment => segment.text).join('\n\n');
   messages.push({
     role: 'user',

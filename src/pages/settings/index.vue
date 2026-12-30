@@ -4,6 +4,7 @@ import BbiTextarea from '@/components/BbiTextarea.vue';
 import Collapsible from '@/components/Collapsible.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import { deleteCharLibraryWorldbook } from '@/autoTag/charLibraryWorldbook';
+import { COMIC_PROMPT_SCHEMES } from '@/comic/scheme';
 import Icon from '@/components/Icon.vue';
 import ModalMask from '@/components/ModalMask.vue';
 import { fetchModels, testChannel } from '@/api/client';
@@ -1144,6 +1145,27 @@ async function confirmUpdate() {
           漫画模式开启时优先于世界书生图和世界书链;选段按整楼生成,画风前缀和采样参数沿用当前 Latent 原生 API 配置。
           每楼漫画页数受下面「单楼最多图片数」限制（默认 2 页）；只挑 NSFW、亲密互动和剧情高光等重点画面，普通过渡省略，不为凑数画满。
           同一次漫画请求会顺带维护角色固定档案：只记新角色与永久变化，实时衣着、姿势和表情留在当页分镜；模型漏报或写坏档案块时会提示本次未更新档案。
+        </p>
+        <div v-if="settings.comicMode.enabled" class="bbi-select-row">
+          <span class="bbi-field-label">漫画提示词</span>
+          <div class="bbi-segmented" role="tablist" aria-label="漫画提示词方案">
+            <button
+              v-for="opt in COMIC_PROMPT_SCHEMES"
+              :key="opt.value"
+              class="bbi-seg"
+              :class="{ 'is-on': settings.comicMode.promptScheme === opt.value }"
+              type="button"
+              role="tab"
+              :aria-selected="settings.comicMode.promptScheme === opt.value"
+              @click="settings.comicMode.promptScheme = opt.value"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+        <p v-if="settings.comicMode.enabled" class="bbi-field-hint">
+          动态多页 v3：沿用现有剧情高光分镜与成人向重点选页。全彩映画 V8：把 V8 的剧场版镜头、五层微表情、服装材质受力与全彩光影改写成同一种整页多格漫画；原预设的海报、固定五图和 JSON 坐标不启用，同样只挑 NSFW、亲密互动和剧情高光，并遵守单楼最多图片数。
+          切换只影响之后生成的漫画，已有卡片保持原样；重新生成楼层即可换用当前方案。
         </p>
         <p v-if="settings.comicMode.enabled && settings.defaultBackend !== 'latentapi'" class="bbi-field-hint">
           当前默认出图后端不是 Latent 原生 API;漫画模式需要先把出图后端切到 Latent 原生 API。

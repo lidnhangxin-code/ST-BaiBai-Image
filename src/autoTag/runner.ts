@@ -1,5 +1,6 @@
 import { parseComicPlan } from '@/comic/comicPlan';
 import { buildComicMessages } from '@/comic/prompt';
+import { normalizeComicPromptScheme } from '@/comic/scheme';
 import { LATENT_API_PROMPT_LIMIT, latentComicPrompt } from '@/backends/latentApi';
 import { MOSS_LAYOUT_MAX_IMAGES, parseMossLayoutPlan } from '@/mossLayout/plan';
 import { buildMossLayoutMessages } from '@/mossLayout/prompt';
@@ -531,6 +532,8 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
   }
   // 漫画模式开启时由漫画分支接管自动路径(与「自动生成 tag」开关无关);单槽重写仍走旧链。
   const comicOn = settings.comicMode.enabled && !opts.slot;
+  // 与页数上限一样开跑时快照:请求进行中切换提示词方案,只影响下一次生成。
+  const comicPromptScheme = normalizeComicPromptScheme(settings.comicMode.promptScheme);
   // 与普通插画共用同一项「单楼最多图片数」；开跑时快照，中途改设置不影响本轮。
   const comicPageLimit = Math.max(1, Math.floor(Number(settings.autoTag.maxImages) || 1));
   const worldbookOn = !comicOn && settings.autoTag.worldbookImages;
@@ -750,6 +753,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           latentComicPrompt(settings.latentApi, '').length,
           LATENT_API_PROMPT_LIMIT,
           comicPageLimit,
+          comicPromptScheme,
         )
       : mossLayoutOn
         ? buildMossLayoutMessages(

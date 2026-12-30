@@ -28,6 +28,7 @@ import { getContext } from '@/st/context';
 // 反向引用不成环。
 import { FOLLOW_MAIN_API } from '@/state/history';
 import { reactive, watch } from 'vue';
+import { normalizeComicPromptScheme, type ComicPromptScheme } from '@/comic/scheme';
 
 /**
  * 柏宝绘设置(全局,跨聊天)。存进 ST 的 extension_settings(→ 服务器 settings.json),
@@ -1098,6 +1099,8 @@ export interface WorldbookChainBook {
 /** 漫画模式(独立大类):开启后同一配图流程改用漫画提示词文件,每页仍是普通生图卡片。 */
 export interface ComicModeSettings {
   enabled: boolean;
+  /** 漫画提示词方案:dynamic=动态多页 v3,cinematic=全彩映画 V8。 */
+  promptScheme: ComicPromptScheme;
 }
 
 /**
@@ -2520,7 +2523,7 @@ function defaults(): ImageSettings {
       fallbackWorldbookImages: true,
     },
     // 后加大类:老配置无 comicMode 键 → 关,原有插画路径保持不变。
-    comicMode: { enabled: false },
+    comicMode: { enabled: false, promptScheme: 'dynamic' },
     // 后加大类:老配置无此键 → 关、空书库,行为与加功能前完全一致。
     worldbookChain: {
       enabled: false,
@@ -4144,7 +4147,10 @@ function normalize(raw: unknown): ImageSettings {
   };
   // 后加大类:老配置无此键 → 关,原有插画路径保持不变。
   const rc = (r.comicMode ?? {}) as Partial<ComicModeSettings>;
-  merged.comicMode = { enabled: typeof rc.enabled === 'boolean' ? rc.enabled : false };
+  merged.comicMode = {
+    enabled: typeof rc.enabled === 'boolean' ? rc.enabled : false,
+    promptScheme: normalizeComicPromptScheme(rc.promptScheme),
+  };
   // 后加大类:老配置无 worldbookChain 键 → 关、空书库,行为与加功能前一致。
   merged.worldbookChain = normalizeWorldbookChain(r.worldbookChain);
   merged.excludes = normalizeExcludes(r.excludes);
